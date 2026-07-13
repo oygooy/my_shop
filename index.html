@@ -12,7 +12,7 @@
             --text-color: #333;
         }
         body { font-family: 'Malgun Gothic', sans-serif; background-color: var(--bg-color); margin: 0; padding: 0; color: var(--text-color); }
-        header { background-color: white; padding: 20px; text-align: center; border-bottom: 2px solid var(--primary-color); font-size: 24px; font-weight: bold; color: var(--primary-color); cursor: pointer; }
+        header { background-color: white; padding: 20px; text-align: center; border-bottom: 2px solid var(--primary-color); font-size: 24px; font-weight: bold; color: var(--primary-color); cursor: pointer; position: relative; }
         .container { max-width: 600px; margin: 20px auto; background: white; padding: 20px; border-radius: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
         .page { display: none; }
         .page.active { display: block; }
@@ -37,10 +37,33 @@
         /* 3단계: 주문서 & 4단계: 주문완료 공통 */
         .order-summary { background: #f1f3f5; padding: 15px; border-radius: 5px; margin-bottom: 20px; font-size: 14px; line-height: 1.6; border-left: 4px solid var(--primary-color); }
         .radio-group { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 5px; }
-        .radio-group label { border: 1px solid #ddd; padding: 10px; border-radius: 5px; text-align: center; cursor: pointer; display: block; }
+        .radio-group label { border: 1px solid #ddd; padding: 10px; border-radius: 5px; text-align: center; cursor: pointer; display: block; background: white; transition: 0.2s; }
         .radio-group input { display: none; }
         .radio-group input:checked + span { color: var(--primary-color); font-weight: bold; }
         .radio-group label:has(input:checked) { border-color: var(--primary-color); background-color: #fff9f9; }
+
+        /* 🚨 점검 모드 전용 스타일 */
+        .radio-group.maintenance label {
+            background-color: #f1f3f5 !important;
+            border-color: #dee2e6 !important;
+            color: #adb5bd !important;
+            cursor: not-allowed !important;
+            pointer-events: none; /* 클릭 방지 */
+        }
+        .maintenance-notice {
+            display: none;
+            background-color: #fff5f5;
+            color: #e03131;
+            border: 1px solid #ffc9c9;
+            padding: 12px;
+            border-radius: 5px;
+            margin-top: 8px;
+            font-size: 14px;
+            font-weight: bold;
+        }
+
+        /* 테스트용 토글 버튼 */
+        .admin-toggle { position: absolute; right: 10px; top: 20px; font-size: 11px; padding: 5px 10px; background: #343a40; color: white; border: none; border-radius: 3px; cursor: pointer; }
 
         /* 4단계: 주문완료 특정 */
         .success-icon { text-align: center; font-size: 60px; color: #2b8a3e; margin-bottom: 10px; }
@@ -52,15 +75,20 @@
 </head>
 <body>
 
-    <header onclick="goHome()">🛒 걍사요</header>
+    <header>
+        <span onclick="goHome()">🛒 걍사요</span>
+        <!-- 개발 테스트용 실시간 점검 스위치 버튼 -->
+        <button class="admin-toggle" onclick="toggleMaintenance()">🛠️ 점검모드 ON</button>
+    </header>
 
     <div class="container">
+        <!-- LAYER 1: 상품 목록 페이지 -->
         <div id="page-list" class="page active">
             <h2>인기 추천 상품</h2>
-            <div class="product-list" id="product-container">
-                </div>
+            <div class="product-list" id="product-container"></div>
         </div>
 
+        <!-- LAYER 2: 상품 상세 페이지 -->
         <div id="page-detail" class="page">
             <div class="detail-img" id="detail-image">🎁</div>
             <h2 id="detail-title">상품명</h2>
@@ -83,6 +111,7 @@
             <button class="btn btn-secondary" onclick="goHome()">뒤로가기</button>
         </div>
 
+        <!-- LAYER 3: 주문서 페이지 -->
         <div id="page-order" class="page">
             <h2>주문 / 결제</h2>
             <div class="order-summary" id="order-summary-text"></div>
@@ -97,60 +126,43 @@
             </div>
             <div class="form-group">
                 <label>결제 수단 선택</label>
-                <div class="radio-group">
+                <!-- 🚨 점검시 여기에 maintenance 클래스가 붙어 먹통이 됩니다 -->
+                <div class="radio-group" id="payment-group">
                     <label><input type="radio" name="payment" value="신용카드" checked><span>신용카드</span></label>
                     <label><input type="radio" name="payment" value="무통장입금"><span>무통장입금</span></label>
                     <label><input type="radio" name="payment" value="실시간 계좌이체"><span>실시간 계좌이체</span></label>
                     <label><input type="radio" name="payment" value="포인트 사용"><span>포인트 사용</span></label>
                 </div>
+                <!-- 🚨 점검 중 안내 문구 전용 구역 -->
+                <div class="maintenance-notice" id="maintenance-msg">
+                    🚨 현재 결제 시스템 정기 점검 중입니다. (모든 결제 수단 이용 불가)
+                </div>
             </div>
 
-            <button class="btn" onclick="completeOrder()">최종 결제하기</button>
+            <button class="btn" id="submit-order-btn" onclick="completeOrder()">최종 결제하기</button>
             <button class="btn btn-secondary" onclick="backToDetail()">뒤로가기</button>
         </div>
 
+        <!-- LAYER 4: 주문완료 페이지 -->
         <div id="page-success" class="page">
             <div class="success-icon">🎉</div>
             <h2 class="success-title">주문이 정상적으로 완료되었습니다!</h2>
             
             <h3>📋 주문 상세 내역</h3>
             <table class="info-table">
-                <tr>
-                    <th>주문 번호</th>
-                    <td id="success-order-id" style="font-weight: bold; color: #1c7ed6;"></td>
-                </tr>
-                <tr>
-                    <th>주문 상품</th>
-                    <td id="success-product-name"></td>
-                </tr>
-                <tr>
-                    <th>선택 옵션</th>
-                    <td id="success-product-option"></td>
-                </tr>
-                <tr>
-                    <th>결제 금액</th>
-                    <td id="success-total-price" style="font-weight: bold; color: var(--primary-color); font-size: 16px;"></td>
-                </tr>
-                <tr>
-                    <th>배송 주소</th>
-                    <td id="success-address"></td>
-                </tr>
-                <tr>
-                    <th>배송 메모</th>
-                    <td id="success-memo"></td>
-                </tr>
-                <tr>
-                    <th>결제 수단</th>
-                    <td id="success-payment"></td>
-                </tr>
+                <tr><th>주문 번호</th><td id="success-order-id" style="font-weight: bold; color: #1c7ed6;"></td></tr>
+                <tr><th>주문 상품</th><td id="success-product-name"></td></tr>
+                <tr><th>선택 옵션</th><td id="success-product-option"></td></tr>
+                <tr><th>결제 금액</th><td id="success-total-price" style="font-weight: bold; color: var(--primary-color); font-size: 16px;"></td></tr>
+                <tr><th>배송 주소</th><td id="success-address"></td></tr>
+                <tr><th>배송 메모</th><td id="success-memo"></td></tr>
+                <tr><th>결제 수단</th><td id="success-payment"></td></tr>
             </table>
-
             <button class="btn btn-success" onclick="goHome()">쇼핑 계속하기</button>
         </div>
     </div>
 
     <script>
-        // 상품 데이터 설정
         const products = [
             { id: 1, name: "치이카와 인형", price: 18000, emoji: "🐹" },
             { id: 2, name: "하치와레 인형", price: 18000, emoji: "🐱" },
@@ -162,29 +174,49 @@
         let selectedProduct = null;
         let currentSize = "중";
         let currentQty = 1;
+        
+        // 🚨 핵심 상태 변수: 현재 점검 중인지 여부 (기본값 false)
+        let isMaintenanceMode = false;
 
-        // [핵심 수정] 브라우저가 웹페이지 구조(DOM) 구성을 완료한 직후 안전하게 상품을 그리도록 처리
         document.addEventListener("DOMContentLoaded", function() {
             const container = document.getElementById('product-container');
             if (container) {
-                container.innerHTML = ""; // 기존 내용 초기화
+                container.innerHTML = "";
                 products.forEach(p => {
                     const item = document.createElement('div');
                     item.className = 'product-item';
                     item.onclick = () => { openDetail(p); };
-                    item.innerHTML = `
-                        <div class="product-img">${p.emoji}</div>
-                        <div class="product-info">
-                            <h3>${p.name}</h3>
-                            <p>${p.price.toLocaleString()}원</p>
-                        </div>
-                    `;
+                    item.innerHTML = `<div class="product-img">${p.emoji}</div><div class="product-info"><h3>${p.name}</h3><p>${p.price.toLocaleString()}원</p></div>`;
                     container.appendChild(item);
                 });
             }
         });
 
-        // 페이지 전환 함수
+        // 🚨 점검 모드를 켜고 끄는 가상 스위치 함수
+        function toggleMaintenance() {
+            isMaintenanceMode = !isMaintenanceMode;
+            const btn = document.querySelector('.admin-toggle');
+            const pGroup = document.getElementById('payment-group');
+            const msg = document.getElementById('maintenance-msg');
+            const submitBtn = document.getElementById('submit-order-btn');
+
+            if (isMaintenanceMode) {
+                btn.innerText = "🛠️ 점검모드 OFF";
+                btn.style.background = "#e03131";
+                pGroup.classList.add('maintenance'); // 4개 버튼 회색+클릭불가 처리
+                msg.style.display = "block"; // 점검 문구 노출
+                submitBtn.style.background = "#adb5bd";
+                submitBtn.style.cursor = "not-allowed";
+            } else {
+                btn.innerText = "🛠️ 점검모드 ON";
+                btn.style.background = "#343a40";
+                pGroup.classList.remove('maintenance'); // 원상복구
+                msg.style.display = "none"; // 점검 문구 숨김
+                submitBtn.style.background = "var(--primary-color)";
+                submitBtn.style.cursor = "pointer";
+            }
+        }
+
         function switchPage(pageId) {
             document.querySelectorAll('.page').forEach(page => page.classList.remove('active'));
             document.getElementById(pageId).classList.add('active');
@@ -192,8 +224,6 @@
         }
 
         function goHome() { switchPage('page-list'); }
-
-        // 2단계: 상세 페이지 열기
         function openDetail(product) {
             selectedProduct = product;
             document.getElementById('detail-image').innerText = product.emoji;
@@ -203,27 +233,24 @@
             document.getElementById('option-quantity').value = 1;
             switchPage('page-detail');
         }
-
         function backToDetail() { switchPage('page-detail'); }
 
-        // 3단계: 주문서 페이지 열기
         function goToOrder() {
             currentSize = document.getElementById('option-size').value;
             currentQty = parseInt(document.getElementById('option-quantity').value);
             if (currentQty < 1 || isNaN(currentQty)) { alert('올바른 수량을 입력해주세요.'); return; }
-
             const total = selectedProduct.price * currentQty;
-            
-            document.getElementById('order-summary-text').innerHTML = `
-                <strong>선택 상품:</strong> ${selectedProduct.name}<br>
-                <strong>선택 옵션:</strong> 크기 [${currentSize}] / 수량 [${currentQty}개]<br>
-                <strong style="color:#ff6b6b; font-size:16px;">총 결제 금액: ${total.toLocaleString()}원</strong>
-            `;
+            document.getElementById('order-summary-text').innerHTML = `<strong>선택 상품:</strong> ${selectedProduct.name}<br><strong>선택 옵션:</strong> 크기 [${currentSize}] / 수량 [${currentQty}개]<br><strong style="color:#ff6b6b; font-size:16px;">총 결제 금액: ${total.toLocaleString()}원</strong>`;
             switchPage('page-order');
         }
 
-        // 4단계: 최종 결제 완료 및 주문완료 페이지 노출
         function completeOrder() {
+            // 🚨 점검 중일 때 결제 버튼을 누르면 차단하는 QA 예외 처리 로직
+            if (isMaintenanceMode) {
+                alert("🚨 죄송합니다. 현재 결제 시스템 점검 중으로 주문을 완료할 수 없습니다.");
+                return;
+            }
+
             const address = document.getElementById('order-address').value.trim();
             const memo = document.getElementById('order-memo').value.trim();
             const paymentMethod = document.querySelector('input[name="payment"]:checked').value;
@@ -234,7 +261,6 @@
             const dateStr = today.getFullYear() + String(today.getMonth() + 1).padStart(2, '0') + String(today.getDate()).padStart(2, '0');
             const randomNum = Math.floor(1000 + Math.random() * 9000);
             const orderId = `GS${dateStr}-${randomNum}`;
-
             const total = selectedProduct.price * currentQty;
 
             document.getElementById('success-order-id').innerText = orderId;
@@ -246,10 +272,8 @@
             document.getElementById('success-payment').innerText = paymentMethod;
 
             switchPage('page-success');
-
             document.getElementById('order-address').value = '';
             document.getElementById('order-memo').value = '';
-            document.querySelector('input[name="payment"][value="신용카드"]').checked = true;
         }
     </script>
 </body>
