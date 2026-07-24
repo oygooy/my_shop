@@ -4,15 +4,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>걍사요 - 캐릭터 굿즈샵</title>
-    <!--
-        v3 변경사항 (신용카드 결제 오류 처리 버그 수정)
-        - 문제: fetch()는 HTTP 상태코드가 404/500이어도 reject되지 않고 .then()으로 진행됨.
-                Postman Mock 서버가 404(mockRequestNotFoundError)를 반환해도
-                data.status === "MAINTENANCE" 조건에 안 걸려서 그냥 결제 성공 처리가 되고 있었음.
-        - 수정: response.ok(2xx 여부) 체크 추가. ok가 아니면 즉시 오류 alert 띄우고 결제 중단.
-                MAINTENANCE 분기는 기존 로직 그대로 유지.
-        - 이 파일에서 변경된 함수는 completeOrder()의 fetch 블록 하나뿐. 나머지 로직은 v2와 동일.
-    -->
     <style>
         :root {
             --primary-color: #ff6b6b;
@@ -389,7 +380,7 @@
                 `<strong>주문 상품:</strong><br>${linesHtml}<strong style="color:#ff6b6b; font-size:16px;">총 결제 금액: ${total.toLocaleString()}원</strong>`;
         }
 
-        // 🚨 v3 수정: Postman Mock API 연동 + HTTP 상태코드(response.ok) 체크 추가
+        // 🎯 Postman 상태 기반 완벽 연동 completeOrder
         function completeOrder() {
             if (isMaintenanceMode) {
                 alert("🚨 죄송합니다. 현재 결제 시스템 점검 중으로 주문을 완료할 수 없습니다.");
@@ -405,7 +396,7 @@
             let total = 0;
             checkoutItems.forEach(item => { total += item.product.price * item.qty; });
 
-            // 💳 신용카드가 선택되었을 경우 Postman Mock API 호출
+            // 💳 신용카드 선택 시 Postman Mock API 호출
             if (paymentMethod === "신용카드") {
                 const MOCK_API_URL = "https://0e08e666-d273-45be-8185-9abc666820a3.mock.pstmn.io/api/v1/pay/card";
 
@@ -418,30 +409,25 @@
                     })
                 })
                 .then(response => {
-                    // v3 추가: fetch는 404/500이어도 reject되지 않으므로 response.ok(2xx 여부)를 직접 확인해야 함.
-                    // ok가 아니면 JSON 파싱은 하되, 이후 처리에서 실패로 취급하도록 표시를 같이 넘김.
-                    return response.json().then(data => ({ ok: response.ok, status: response.status, data }));
+                    // 응답 코드가 503이든 200이든 상관없이 JSON 본문을 꺼냄
+                    return response.json().then(data => ({ status: response.status, data }));
                 })
-                .then(({ ok, status, data }) => {
-                    if (!ok) {
-                        // v3 추가: 목서버 404(mockRequestNotFoundError) 등 요청 자체가 실패한 경우
-                        console.error("결제 API 오류 응답:", status, data);
-                        alert(`🚨 결제 요청이 실패했습니다. (상태 코드: ${status})\n잠시 후 다시 시도해 주세요.`);
+                .then(({ status, data }) => {
+                    // 1. Postman에서 503 선택 또는 MAINTENANCE 상태 응답인 경우 팝업 노출
+                    if (status === 503 || (data && data.status === "MAINTENANCE")) {
+                        alert("⚠️ [시스템 안내]\n" + (data.message || "현재 신용카드 결제 시스템 정기 점검 중입니다."));
                         return;
                     }
-                    if (data.status === "MAINTENANCE") {
-                        alert("⚠️ [시스템 안내]\n" + data.message);
-                    } else {
-                        renderSuccessPage(address, memo, paymentMethod, total);
-                    }
+
+                    // 2. 200 OK 또는 정상 응답인 경우 결제 완료 페이지로 이동
+                    renderSuccessPage(address, memo, paymentMethod, total);
                 })
                 .catch(error => {
-                    // 네트워크 자체가 끊긴 경우 (CORS, 오프라인 등)만 여기로 옴
                     console.error("API 호출 에러:", error);
-                    alert("결제 요청 중 오류가 발생했습니다.");
+                    alert("결제 요청 중 네트워크 오류가 발생했습니다.");
                 });
             } else {
-                // 신용카드가 아닌 다른 결제수단일 경우 바로 처리
+                // 신용카드가 아닌 일반 결제수단
                 renderSuccessPage(address, memo, paymentMethod, total);
             }
         }
