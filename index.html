@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>걍사요 - 캐릭터 굿즈샵</title>
+    <!--
+        v2 변경사항 (장바구니 기능 추가)
+        - 헤더에 장바구니 아이콘 + 담긴 개수 뱃지 추가
+        - 상세페이지에 "장바구니 담기" 버튼 추가 (기존 "구매하기"는 즉시구매로 유지)
+        - LAYER 5: 장바구니 페이지 신규 추가 (상품 목록 / 수량 변경 / 개별 삭제 / 합계)
+        - 주문서(goToOrder) / 주문완료(completeOrder) 로직을 단일상품 배열(checkoutItems) 기반으로 리팩터링
+          -> 즉시구매와 장바구니 주문이 동일한 흐름을 타도록 통일
+        - 주문완료 페이지: 여러 상품이 표시되도록 테이블 렌더링 방식 수정
+        - 기존 v1 로직(점검모드 토글 등)은 그대로 유지, 변경 없음
+    -->
+    <style>
+        :root {
+            --primary-color: #ff6b6b;
+            --secondary-color: #4dabf7;
+            --bg-color: #f8f9fa;
+            --text-color: #333;
+        }
+        body { font-family: 'Malgun Gothic', sans-serif; background-color: var(--bg-color); margin: 0; padding: 0; color: var(--text-color); }
+        header { background-color: white; padding: 20px; text-align: center; border-bottom: 2px solid var(--primary-color); font-size: 24px; font-weight: bold; color: var(--primary-color); cursor: pointer; position: relative; }
+        .container { max-width: 600px; margin: 20px auto; background: white; padding: 20px; border-radius: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        .page { display: none; }
+        .page.active { display: block; }
+
+        /* 1단계: 상품 목록 */
+        .product-list { display: flex; flex-direction: column; gap: 15px; margin-top: 15px; }
+        .product-item { display: flex; align-items: center; padding: 15px; border: 1px solid #ddd; border-radius: 8px; cursor: pointer; transition: 0.2s; }
+        .product-item:hover { border-color: var(--primary-color); background-color: #fff9f9; }
+        .product-img { width: 80px; height: 80px; background-color: #eee; border-radius: 8px; margin-right: 15px; display: flex; align-items: center; justify-content: center; font-size: 30px; }
+        .product-info h3 { margin: 0 0 5px 0; font-size: 18px; }
+        .product-info p { margin: 0; color: #888; font-size: 14px; }
+
+        /* 2단계: 상품 상세 */
+        .detail-img { width: 100%; height: 250px; background-color: #eee; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 80px; margin-bottom: 20px; }
+        .form-group { margin-bottom: 15px; }
+        .form-group label { display: block; font-weight: bold; margin-bottom: 5px; }
+        select, input[type="text"], input[type="number"], textarea { width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 5px; box-sizing: border-box; }
+        .btn { width: 100%; padding: 15px; background-color: var(--primary-color); color: white; border: none; border-radius: 5px; font-size: 16px; font-weight: bold; cursor: pointer; margin-top: 10px; }
+        .btn-secondary { background-color: #6c757d; margin-top: 5px; }
+        .btn-success { background-color: #2b8a3e; margin-top: 15px; }
+        /* v2 추가: 장바구니 담기 버튼(테두리형) */
+        .btn-outline { background-color: white; color: var(--primary-color); border: 2px solid var(--primary-color); }
+
+        /* 3단계: 주문서 & 4단계: 주문완료 공통 */
+        .order-summary { background: #f1f3f5; padding: 15px; border-radius: 5px; margin-bottom: 20px; font-size: 14px; line-height: 1.6; border-left: 4px solid var(--primary-color); }
+        .radio-group { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 5px; }
+        .radio-group label { border: 1px solid #ddd; padding: 10px; border-radius: 5px; text-align: center; cursor: pointer; display: block; background: white; transition: 0.2s; }
+        .radio-group input { display: none; }
+        .radio-group input:checked + span { color: var(--primary-color); font-weight: bold; }
+        .radio-group label:has(input:checked) { border-color: var(--primary-color); background-color: #fff9f9; }
+
+        /* 🚨 점검 모드 전용 스타일 */
+        .radio-group.maintenance label {
+            background-color: #f1f3f5 !important;
+            border-color: #dee2e6 !important;
+            color: #adb5bd !important;
+            cursor: not-allowed !important;
+            pointer-events: none;
+        }
+        .maintenance-notice {
+            display: none;
+            background-color: #fff5f5;
+            color: #e03131;
+            border: 1px solid #ffc9c9;
+            padding: 12px;
+            border-radius: 5px;
+            margin-top: 8px;
+            font-size: 14px;
+            font-weight: bold;
+        }
+
+        /* 테스트용 토글 버튼 */
+        .admin-toggle { position: absolute; right: 10px; top: 20px; font-size: 11px; padding: 5px 10px; background: #343a40; color: white; border: none; border-radius: 3px; cursor: pointer; }
+
+        /* v2 추가: 헤더 장바구니 아이콘 */
+        .cart-icon-btn { position: absolute; left: 15px; top: 18px; font-size: 22px; background: none; border: none; cursor: pointer; }
+        .cart-badge { position: absolute; top: -4px; right: -8px; background: var(--primary-color); color: white; font-size: 11px; font-weight: bold; border-radius: 10px; min-width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; padding: 0 4px; }
+
+        /* v2 추가: 장바구니 페이지 아이템 */
+        .cart-item { display: flex; align-items: center; padding: 12px; border: 1px solid #ddd; border-radius: 8px; margin-bottom: 10px; }
+        .cart-item .product-img { width: 60px; height: 60px; font-size: 24px; margin-right: 12px; flex-shrink: 0; }
+        .cart-item-info { flex-grow: 1; }
+        .cart-item-info h4 { margin: 0 0 4px 0; font-size: 15px; }
+        .cart-item-info p { margin: 0; font-size: 13px; color: #888; }
+        .cart-qty-control { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+        .cart-qty-control button { width: 24px; height: 24px; border: 1px solid #ddd; background: white; border-radius: 4px; cursor: pointer; font-weight: bold; }
+        .cart-remove-btn { background: none; border: none; color: #adb5bd; cursor: pointer; font-size: 13px; text-decoration: underline; margin-left: 10px; align-self: flex-start; }
+        .cart-empty { text-align: center; color: #adb5bd; padding: 40px 0; }
+        .cart-total-bar { display: flex; justify-content: space-between; align-items: center; padding: 15px 0; border-top: 2px solid #333; margin-top: 10px; font-size: 16px; font-weight: bold; }
+
+        /* 4단계: 주문완료 특정 */
+        .success-icon { text-align: center; font-size: 60px; color: #2b8a3e; margin-bottom: 10px; }
+        .success-title { text-align: center; color: #2b8a3e; margin-top: 0; margin-bottom: 20px; }
+        .info-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 14px; }
+        .info-table th, .info-table td { padding: 10px; border-bottom: 1px solid #dee2e6; text-align: left; }
+        .info-table th { background-color: #f8f9fa; width: 30%; color: #495057; }
+    </style>
+</head>
+<body>
+
+    <header>
+        <!-- v2 추가: 장바구니 아이콘 버튼 -->
+        <button class="cart-icon-btn" onclick="openCart()">
+            🛍️<span class="cart-badge" id="cart-badge" style="display:none;">0</span>
+        </button>
+        <span onclick="goHome()">🛒 걍사요</span>
+        <!-- 개발 테스트용 실시간 점검 스위치 버튼 -->
+        <button class="admin-toggle" onclick="toggleMaintenance()">🛠️ 점검모드 ON</button>
+    </header>
+
+    <div class="container">
+        <!-- LAYER 1: 상품 목록 페이지 -->
+        <div id="page-list" class="page active">
+            <h2>인기 추천 상품</h2>
+            <div class="product-list" id="product-container"></div>
+        </div>
+
+        <!-- LAYER 2: 상품 상세 페이지 -->
+        <div id="page-detail" class="page">
+            <div class="detail-img" id="detail-image">🎁</div>
+            <h2 id="detail-title">상품명</h2>
+            <p id="detail-price" style="font-size: 20px; color: var(--primary-color); font-weight: bold; margin-top: -10px;"></p>
+
+            <div class="form-group">
+                <label for="option-size">크기 옵션</label>
+                <select id="option-size">
+                    <option value="대">대 (Large)</option>
+                    <option value="중" selected>중 (Medium)</option>
+                    <option value="소">소 (Small)</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="option-quantity">수량</label>
+                <input type="number" id="option-quantity" value="1" min="1">
+            </div>
+
+            <button class="btn" onclick="goToOrder()">구매하기</button>
+            <!-- v2 추가: 장바구니 담기 버튼 -->
+            <button class="btn btn-outline" onclick="addToCart()">장바구니 담기</button>
+            <button class="btn btn-secondary" onclick="goHome()">뒤로가기</button>
+        </div>
+
+        <!-- v2 신규 LAYER: 장바구니 페이지 -->
+        <div id="page-cart" class="page">
+            <h2>🛍️ 장바구니</h2>
+            <div id="cart-container"></div>
+            <button class="btn btn-secondary" onclick="goHome()">쇼핑 계속하기</button>
+        </div>
+
+        <!-- LAYER 3: 주문서 페이지 -->
+        <div id="page-order" class="page">
+            <h2>주문 / 결제</h2>
+            <div class="order-summary" id="order-summary-text"></div>
+
+            <div class="form-group">
+                <label for="order-address">배송 주소 <span style="color:red;">*</span></label>
+                <input type="text" id="order-address" placeholder="배송지 주소를 입력하세요">
+            </div>
+            <div class="form-group">
+                <label for="order-memo">배송 메모</label>
+                <textarea id="order-memo" rows="2" placeholder="배송 기사님께 남길 말씀"></textarea>
+            </div>
+            <div class="form-group">
+                <label>결제 수단 선택</label>
+                <!-- 🚨 점검시 여기에 maintenance 클래스가 붙어 먹통이 됩니다 -->
+                <div class="radio-group" id="payment-group">
+                    <label><input type="radio" name="payment" value="신용카드" checked><span>신용카드</span></label>
+                    <label><input type="radio" name="payment" value="무통장입금"><span>무통장입금</span></label>
+                    <label><input type="radio" name="payment" value="실시간 계좌이체"><span>실시간 계좌이체</span></label>
+                    <label><input type="radio" name="payment" value="포인트 사용"><span>포인트 사용</span></label>
+                </div>
+                <!-- 🚨 점검 중 안내 문구 전용 구역 -->
+                <div class="maintenance-notice" id="maintenance-msg">
+                    🚨 현재 결제 시스템 정기 점검 중입니다. (모든 결제 수단 이용 불가)
+                </div>
+            </div>
+
+            <button class="btn" id="submit-order-btn" onclick="completeOrder()">최종 결제하기</button>
+            <button class="btn btn-secondary" onclick="backFromOrder()">뒤로가기</button>
+        </div>
+
+        <!-- LAYER 4: 주문완료 페이지 -->
+        <div id="page-success" class="page">
+            <div class="success-icon">🎉</div>
+            <h2 class="success-title">주문이 정상적으로 완료되었습니다!</h2>
+
+            <h3>📋 주문 상세 내역</h3>
+            <table class="info-table">
+                <tr><th>주문 번호</th><td id="success-order-id" style="font-weight: bold; color: #1c7ed6;"></td></tr>
+                <tr><th>주문 상품</th><td id="success-product-name"></td></tr>
+                <tr><th>결제 금액</th><td id="success-total-price" style="font-weight: bold; color: var(--primary-color); font-size: 16px;"></td></tr>
+                <tr><th>배송 주소</th><td id="success-address"></td></tr>
+                <tr><th>배송 메모</th><td id="success-memo"></td></tr>
+                <tr><th>결제 수단</th><td id="success-payment"></td></tr>
+            </table>
+            <button class="btn btn-success" onclick="goHome()">쇼핑 계속하기</button>
+        </div>
+    </div>
+
+    <script>
+        const products = [
+            { id: 1, name: "치이카와 인형", price: 18000, emoji: "🐹" },
+            { id: 2, name: "하치와레 인형", price: 18000, emoji: "🐱" },
+            { id: 3, name: "우사기 인형", price: 19000, emoji: "🐰" },
+            { id: 4, name: "먼작귀 캐릭터 스티커 팩", price: 3500, emoji: "✨" },
+            { id: 5, name: "쫀득 아크릴 키링", price: 7500, emoji: "🔑" }
+        ];
+
+        let selectedProduct = null;
+        let currentSize = "중";
+        let currentQty = 1;
+
+        // 🚨 핵심 상태 변수: 현재 점검 중인지 여부 (기본값 false)
+        let isMaintenanceMode = false;
+
+        // v2 추가: 장바구니 상태. 각 항목은 { cartId, product, size, qty }
+        let cart = [];
+        let cartIdSeq = 1;
+
+        // v2 추가: 결제 대상 목록. 즉시구매/장바구니 주문 모두 이 배열을 거쳐 주문서~완료 페이지로 전달됨
+        let checkoutItems = [];
+        // v2 추가: 주문서 진입 경로 기록 ('detail' 즉시구매 / 'cart' 장바구니) - 뒤로가기 분기용
+        let orderEntryFrom = 'detail';
+
+        document.addEventListener("DOMContentLoaded", function() {
+            const container = document.getElementById('product-container');
+            if (container) {
+                container.innerHTML = "";
+                products.forEach(p => {
+                    const item = document.createElement('div');
+                    item.className = 'product-item';
+                    item.onclick = () => { openDetail(p); };
+                    item.innerHTML = `<div class="product-img">${p.emoji}</div><div class="product-info"><h3>${p.name}</h3><p>${p.price.toLocaleString()}원</p></div>`;
+                    container.appendChild(item);
+                });
+            }
+        });
+
+        // 🚨 점검 모드를 켜고 끄는 가상 스위치 함수
+        function toggleMaintenance() {
+            isMaintenanceMode = !isMaintenanceMode;
+            const btn = document.querySelector('.admin-toggle');
+            const pGroup = document.getElementById('payment-group');
+            const msg = document.getElementById('maintenance-msg');
+            const submitBtn = document.getElementById('submit-order-btn');
+
+            if (isMaintenanceMode) {
+                btn.innerText = "🛠️ 점검모드 OFF";
+                btn.style.background = "#e03131";
+                pGroup.classList.add('maintenance');
+                msg.style.display = "block";
+                submitBtn.style.background = "#adb5bd";
+                submitBtn.style.cursor = "not-allowed";
+            } else {
+                btn.innerText = "🛠️ 점검모드 ON";
+                btn.style.background = "#343a40";
+                pGroup.classList.remove('maintenance');
+                msg.style.display = "none";
+                submitBtn.style.background = "var(--primary-color)";
+                submitBtn.style.cursor = "pointer";
+            }
+        }
+
+        function switchPage(pageId) {
+            document.querySelectorAll('.page').forEach(page => page.classList.remove('active'));
+            document.getElementById(pageId).classList.add('active');
+            window.scrollTo(0, 0);
+        }
+
+        function goHome() { switchPage('page-list'); }
+        function openDetail(product) {
+            selectedProduct = product;
+            document.getElementById('detail-image').innerText = product.emoji;
+            document.getElementById('detail-title').innerText = product.name;
+            document.getElementById('detail-price').innerText = product.price.toLocaleString() + "원";
+            document.getElementById('option-size').value = "중";
+            document.getElementById('option-quantity').value = 1;
+            switchPage('page-detail');
+        }
+        function backToDetail() { switchPage('page-detail'); }
+
+        // v2 추가: 주문서에서 뒤로가기 시 진입 경로에 따라 상세/장바구니로 분기
+        function backFromOrder() {
+            if (orderEntryFrom === 'cart') {
+                openCart();
+            } else {
+                backToDetail();
+            }
+        }
+
+        function readDetailOptions() {
+            currentSize = document.getElementById('option-size').value;
+            currentQty = parseInt(document.getElementById('option-quantity').value);
+            return currentQty >= 1 && !isNaN(currentQty);
+        }
+
+        // v2 추가: 상세페이지 옵션으로 장바구니에 담기
+        function addToCart() {
+            if (!readDetailOptions()) { alert('올바른 수량을 입력해주세요.'); return; }
+            // 동일 상품 + 동일 옵션이 이미 있으면 수량만 합산
+            const existing = cart.find(item => item.product.id === selectedProduct.id && item.size === currentSize);
+            if (existing) {
+                existing.qty += currentQty;
+            } else {
+                cart.push({ cartId: cartIdSeq++, product: selectedProduct, size: currentSize, qty: currentQty });
+            }
+            updateCartBadge();
+            alert(`${selectedProduct.name} (${currentSize}) ${currentQty}개를 장바구니에 담았습니다.`);
+        }
+
+        // v2 추가: 헤더 뱃지 개수 갱신
+        function updateCartBadge() {
+            const badge = document.getElementById('cart-badge');
+            const totalCount = cart.reduce((sum, item) => sum + item.qty, 0);
+            if (totalCount > 0) {
+                badge.style.display = 'flex';
+                badge.innerText = totalCount;
+            } else {
+                badge.style.display = 'none';
+            }
+        }
+
+        // v2 추가: 장바구니 페이지 열기 + 렌더링
+        function openCart() {
+            renderCart();
+            switchPage('page-cart');
+        }
+
+        function renderCart() {
+            const container = document.getElementById('cart-container');
+            if (cart.length === 0) {
+                container.innerHTML = `<div class="cart-empty">장바구니가 비어 있습니다.</div>`;
+                return;
+            }
+            let total = 0;
+            let html = '';
+            cart.forEach(item => {
+                const lineTotal = item.product.price * item.qty;
+                total += lineTotal;
+                html += `
+                    <div class="cart-item">
+                        <div class="product-img">${item.product.emoji}</div>
+                        <div class="cart-item-info">
+                            <h4>${item.product.name}</h4>
+                            <p>옵션: ${item.size} · ${item.product.price.toLocaleString()}원</p>
+                            <div class="cart-qty-control">
+                                <button onclick="changeCartQty(${item.cartId}, -1)">-</button>
+                                <span>${item.qty}</span>
+                                <button onclick="changeCartQty(${item.cartId}, 1)">+</button>
+                                <span style="margin-left:8px; font-weight:bold; color:var(--primary-color);">${lineTotal.toLocaleString()}원</span>
+                            </div>
+                        </div>
+                        <button class="cart-remove-btn" onclick="removeFromCart(${item.cartId})">삭제</button>
+                    </div>
+                `;
+            });
+            html += `
+                <div class="cart-total-bar">
+                    <span>총 합계</span>
+                    <span style="color: var(--primary-color);">${total.toLocaleString()}원</span>
+                </div>
+                <button class="btn" onclick="goToOrderFromCart()">장바구니 주문하기</button>
+            `;
+            container.innerHTML = html;
+        }
+
+        // v2 추가: 장바구니 내 수량 +/- 조정 (1 미만이 되면 자동 삭제)
+        function changeCartQty(cartId, delta) {
+            const item = cart.find(i => i.cartId === cartId);
+            if (!item) return;
+            item.qty += delta;
+            if (item.qty < 1) {
+                cart = cart.filter(i => i.cartId !== cartId);
+            }
+            updateCartBadge();
+            renderCart();
+        }
+
+        // v2 추가: 장바구니 개별 삭제
+        function removeFromCart(cartId) {
+            cart = cart.filter(i => i.cartId !== cartId);
+            updateCartBadge();
+            renderCart();
+        }
+
+        // v2 변경: 즉시구매(상세페이지 "구매하기") -> checkoutItems에 단일 항목 세팅 후 공통 주문서 렌더링 호출
+        function goToOrder() {
+            if (!readDetailOptions()) { alert('올바른 수량을 입력해주세요.'); return; }
+            checkoutItems = [{ product: selectedProduct, size: currentSize, qty: currentQty }];
+            orderEntryFrom = 'detail';
+            renderOrderSummary();
+            switchPage('page-order');
+        }
+
+        // v2 추가: 장바구니 -> 주문서 (장바구니 전체를 결제 대상으로)
+        function goToOrderFromCart() {
+            if (cart.length === 0) { alert('장바구니가 비어 있습니다.'); return; }
+            checkoutItems = cart.map(item => ({ product: item.product, size: item.size, qty: item.qty }));
+            orderEntryFrom = 'cart';
+            renderOrderSummary();
+            switchPage('page-order');
+        }
+
+        // v2 추가: checkoutItems 기준으로 주문서 요약 영역을 공통 렌더링
+        function renderOrderSummary() {
+            let total = 0;
+            let linesHtml = '';
+            checkoutItems.forEach(item => {
+                const lineTotal = item.product.price * item.qty;
+                total += lineTotal;
+                linesHtml += `${item.product.name} - 크기 [${item.size}] / 수량 [${item.qty}개]<br>`;
+            });
+            document.getElementById('order-summary-text').innerHTML =
+                `<strong>주문 상품:</strong><br>${linesHtml}<strong style="color:#ff6b6b; font-size:16px;">총 결제 금액: ${total.toLocaleString()}원</strong>`;
+        }
+
+        // v2 변경: checkoutItems(1개 이상) 기준으로 주문 완료 처리
+        function completeOrder() {
+            // 🚨 점검 중일 때 결제 버튼을 누르면 차단하는 QA 예외 처리 로직
+            if (isMaintenanceMode) {
+                alert("🚨 죄송합니다. 현재 결제 시스템 점검 중으로 주문을 완료할 수 없습니다.");
+                return;
+            }
+
+            const address = document.getElementById('order-address').value.trim();
+            const memo = document.getElementById('order-memo').value.trim();
+            const paymentMethod = document.querySelector('input[name="payment"]:checked').value;
+
+            if (!address) { alert('배송 주소를 입력해 주세요!'); return; }
+
+            const today = new Date();
+            const dateStr = today.getFullYear() + String(today.getMonth() + 1).padStart(2, '0') + String(today.getDate()).padStart(2, '0');
+            const randomNum = Math.floor(1000 + Math.random() * 9000);
+            const orderId = `GS${dateStr}-${randomNum}`;
+
+            let total = 0;
+            let productNameHtml = '';
+            checkoutItems.forEach(item => {
+                total += item.product.price * item.qty;
+                productNameHtml += `${item.product.emoji} ${item.product.name} (크기: ${item.size} / 수량: ${item.qty}개)<br>`;
+            });
+
+            document.getElementById('success-order-id').innerText = orderId;
+            document.getElementById('success-product-name').innerHTML = productNameHtml;
+            document.getElementById('success-total-price').innerText = `${total.toLocaleString()}원`;
+            document.getElementById('success-address').innerText = address;
+            document.getElementById('success-memo').innerText = memo || '없음';
+            document.getElementById('success-payment').innerText = paymentMethod;
+
+            // v2 추가: 장바구니에서 주문한 경우 결제 완료 후 장바구니 비우기
+            if (orderEntryFrom === 'cart') {
+                cart = [];
+                updateCartBadge();
+            }
+
+            switchPage('page-success');
+            document.getElementById('order-address').value = '';
+            document.getElementById('order-memo').value = '';
+        }
+    </script>
+</body>
+</html>
